@@ -3,6 +3,7 @@ import argparse
 import calendar
 import re
 import sys
+import tempfile
 from datetime import date, datetime, timedelta, timezone
 from math import cos, pi, sin
 from pathlib import Path
@@ -737,6 +738,8 @@ def main():
     ap.add_argument("--lang", default="it")
     ap.add_argument("--font")
     ap.add_argument("--font-bold")
+    ap.add_argument("--climate", help="npz cache produced by fetch_climate.py")
+    ap.add_argument("--no-sky", action="store_true")
     a = ap.parse_args()
 
     lang = a.lang.lower()
@@ -781,7 +784,10 @@ def main():
 
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    c = canvas.Canvas(str(out), pagesize=(PAGE_W, PAGE_H), pageCompression=1)
+    extras = bool(a.climate) or not a.no_sky
+    tmp = tempfile.TemporaryDirectory()
+    cal = Path(tmp.name) / "cal.pdf" if extras else out
+    c = canvas.Canvas(str(cal), pagesize=(PAGE_W, PAGE_H), pageCompression=1)
     c.setTitle(str(a.year))
     draw_cover(c, ctx)
     c.showPage()
@@ -791,7 +797,31 @@ def main():
         draw_month(c, ctx, m)
         c.showPage()
     c.save()
+    if not extras:
+        return
 
+    import climate_pages
+    from pypdf import PdfReader, PdfWriter
+
+    cl = Path(tmp.name) / "climate.pdf"
+    months = [cap(ctx["months"][m]) for m in range(1, 13)]
+    keys = climate_pages.build(str(cl), a.year, lat, lon, tzname, a.place.strip(), lang, months, a.climate)
+    pc, pcl = PdfReader(str(cal)), PdfReader(str(cl))
+    cp = {k: pcl.pages[i] for i, k in enumerate(keys)}
+    w = PdfWriter()
+    w.add_page(pc.pages[0])
+    w.add_page(pc.pages[1])
+    for k in ("annual", "sky"):
+        if k in cp:
+            w.add_page(cp[k])
+    for m in range(1, 13):
+        w.add_page(pc.pages[1 + m])
+        if f"m{m}" in cp:
+            w.add_page(cp[f"m{m}"])
+    w.add_metadata({"/Title": str(a.year)})
+    with open(out, "wb") as f:
+        w.write(f)
+    tmp.cleanup()
 
 if __name__ == "__main__":
     main()
