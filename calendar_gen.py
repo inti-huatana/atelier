@@ -27,6 +27,7 @@ INK = (0.12, 0.10, 0.09)
 GREY = (0.62, 0.62, 0.62)
 WHITE = (1, 1, 1)
 HOL_BG = (0.98, 0.82, 0.82)
+SAT_BG = (0.99, 0.91, 0.91)
 BR_BG = (1.0, 0.95, 0.78)
 
 M = 8 * mm
@@ -394,7 +395,7 @@ def draw_mini(c, ctx, x, top, w, h, y, m):
             if not dd:
                 continue
             dt = date(y, m, dd)
-            bg = HOL_BG if (i == 6 or dt in hol) else (BR_BG if dt in ctx["bridge_days"] else None)
+            bg = HOL_BG if (i == 6 or dt in hol) else (SAT_BG if i == 5 else (BR_BG if dt in ctx["bridge_days"] else None))
             if bg:
                 fill(c, bg)
                 c.rect(x + cw * i, top - band - head - (r + 1) * rh, cw, rh, fill=1, stroke=0)
@@ -419,10 +420,11 @@ def draw_mini(c, ctx, x, top, w, h, y, m):
 
 def draw_day(c, ctx, d, x, y, w, h, phase):
     hol = ctx["hol"]
-    if d in ctx["bridge_days"]:
-        fill(c, BR_BG)
-        c.rect(x, y, w, h, fill=1, stroke=0)
     red = d in hol or d.weekday() == 6
+    bg = HOL_BG if red else (SAT_BG if d.weekday() == 5 else (BR_BG if d in ctx["bridge_days"] else None))
+    if bg:
+        fill(c, bg)
+        c.rect(x, y, w, h, fill=1, stroke=0)
     fill(c, RED if red else INK)
     fs = 0.56 * h
     c.setFont(BOLD, fs)
