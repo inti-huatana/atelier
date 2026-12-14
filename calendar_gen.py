@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import calendar
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from math import cos, pi, sin
@@ -71,6 +72,38 @@ LABELS = {
 }
 
 SAINT_FRANCIS = {"it": "San Francesco d'Assisi, patrono d'Italia"}
+
+# clock change, clock minus true solar time, spring equinox, summer solstice, autumn equinox, winter solstice
+XL = {
+    "it": ("Cambio ora", "Ora del fuso meno ora solare vera", "Equinozio di primavera", "Solstizio d'estate", "Equinozio d'autunno", "Solstizio d'inverno"),
+    "en": ("Clock change", "Clock time minus true solar time", "Spring equinox", "Summer solstice", "Autumn equinox", "Winter solstice"),
+    "fr": ("Changement d'heure", "Heure légale moins heure solaire vraie", "Équinoxe de printemps", "Solstice d'été", "Équinoxe d'automne", "Solstice d'hiver"),
+    "es": ("Cambio de hora", "Hora oficial menos hora solar verdadera", "Equinoccio de primavera", "Solsticio de verano", "Equinoccio de otoño", "Solsticio de invierno"),
+    "pt": ("Mudança de hora", "Hora legal menos hora solar verdadeira", "Equinócio de primavera", "Solstício de verão", "Equinócio de outono", "Solstício de inverno"),
+    "ro": ("Schimbarea orei", "Ora oficială minus ora solară adevărată", "Echinocțiul de primăvară", "Solstițiul de vară", "Echinocțiul de toamnă", "Solstițiul de iarnă"),
+    "nl": ("Tijdwisseling", "Kloktijd min ware zonnetijd", "Lente-equinox", "Zomerzonnewende", "Herfst-equinox", "Winterzonnewende"),
+    "cs": ("Změna času", "Pásmový čas minus pravý sluneční čas", "Jarní rovnodennost", "Letní slunovrat", "Podzimní rovnodennost", "Zimní slunovrat"),
+    "sk": ("Zmena času", "Pásmový čas mínus pravý slnečný čas", "Jarná rovnodennosť", "Letný slnovrat", "Jesenná rovnodennosť", "Zimný slnovrat"),
+    "sl": ("Sprememba ure", "Uradni čas minus pravi sončni čas", "Pomladno enakonočje", "Poletni sončev obrat", "Jesensko enakonočje", "Zimski sončev obrat"),
+    "hr": ("Promjena vremena", "Zonsko vrijeme minus pravo sunčevo vrijeme", "Proljetni ekvinocij", "Ljetni solsticij", "Jesenski ekvinocij", "Zimski solsticij"),
+    "sq": ("Ndryshimi i orës", "Ora zyrtare minus ora diellore e vërtetë", "Barazimi pranveror", "Solstici veror", "Barazimi vjeshtor", "Solstici dimëror"),
+    "bg": ("Смяна на часа", "Официално време минус истинско слънчево време", "Пролетно равноденствие", "Лятно слънцестоене", "Есенно равноденствие", "Зимно слънцестоене"),
+    "el": ("Αλλαγή ώρας", "Επίσημη ώρα μείον πραγματική ηλιακή ώρα", "Εαρινή ισημερία", "Θερινό ηλιοστάσιο", "Φθινοπωρινή ισημερία", "Χειμερινό ηλιοστάσιο"),
+    "tr": ("Saat değişimi", "Resmî saat eksi gerçek güneş saati", "İlkbahar ekinoksu", "Yaz gündönümü", "Sonbahar ekinoksu", "Kış gündönümü"),
+    "uk": ("Перехід годинника", "Поясний час мінус справжній сонячний час", "Весняне рівнодення", "Літнє сонцестояння", "Осіннє рівнодення", "Зимове сонцестояння"),
+    "fi": ("Kellonajan muutos", "Kellonaika miinus todellinen aurinkoaika", "Kevätpäiväntasaus", "Kesäpäivänseisaus", "Syyspäiväntasaus", "Talvipäivänseisaus"),
+    "hu": ("Óraátállítás", "Zónaidő mínusz valódi napidő", "Tavaszi napéjegyenlőség", "Nyári napforduló", "Őszi napéjegyenlőség", "Téli napforduló"),
+    "sv": ("Tidsomställning", "Klocktid minus verklig soltid", "Vårdagjämning", "Sommarsolstånd", "Höstdagjämning", "Vintersolstånd"),
+    "no": ("Tidsendring", "Klokketid minus sann soltid", "Vårjevndøgn", "Sommersolverv", "Høstjevndøgn", "Vintersolverv"),
+    "da": ("Tidsskift", "Klokkeslæt minus sand soltid", "Forårsjævndøgn", "Sommersolhverv", "Efterårsjævndøgn", "Vintersolhverv"),
+    "pl": ("Zmiana czasu", "Czas urzędowy minus prawdziwy czas słoneczny", "Równonoc wiosenna", "Przesilenie letnie", "Równonoc jesienna", "Przesilenie zimowe"),
+    "et": ("Kellakeeramine", "Kellaaeg miinus tõeline päikeseaeg", "Kevadine pööripäev", "Suvine pööripäev", "Sügisene pööripäev", "Talvine pööripäev"),
+    "lt": ("Laiko keitimas", "Zoninis laikas minus tikrasis saulės laikas", "Pavasario lygiadienis", "Vasaros saulėgrįža", "Rudens lygiadienis", "Žiemos saulėgrįža"),
+    "lv": ("Laika maiņa", "Joslas laiks mīnus patiesais Saules laiks", "Pavasara ekvinokcija", "Vasaras saulgrieži", "Rudens ekvinokcija", "Ziemas saulgrieži"),
+    "is": ("Klukkubreyting", "Klukkutími að frádregnum sönnum sóltíma", "Vorjafndægur", "Sumarsólstöður", "Haustjafndægur", "Vetrarsólstöður"),
+    "ga": ("Athrú ama", "Am an chloig lúide fíor-am na gréine", "Cothrom an Earraigh", "Grianstad an tSamhraidh", "Cothrom an Fhómhair", "Grianstad an Gheimhridh"),
+    "sr": ("Промена времена", "Зонско време минус право сунчево време", "Пролећна равнодневица", "Летњи солстициј", "Јесења равнодневица", "Зимски солстициј"),
+}
 
 FONT_PAIRS = [
     ("LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf"),
@@ -186,13 +219,62 @@ def fmt_off(o):
     return f"UTC{'+' if m >= 0 else '-'}{abs(m) // 60:02d}:{abs(m) % 60:02d}"
 
 
-def tz_offsets(tz, year):
-    offs = []
-    for mth in range(1, 13):
-        s = fmt_off(datetime(year, mth, 15, tzinfo=tz).utcoffset())
-        if s not in offs:
-            offs.append(s)
-    return " / ".join(offs)
+def tz_month(tz, year, month):
+    n = calendar.monthrange(year, month)[1]
+    days = [date(year, month, 1) + timedelta(days=i) for i in range(n + 1)]
+    starts = [datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(timezone.utc) for d in days]
+    offs = [t.astimezone(tz).utcoffset() for t in starts]
+    changes = []
+    for i in range(n):
+        if offs[i] == offs[i + 1]:
+            continue
+        lo, hi = 0, int((starts[i + 1] - starts[i]).total_seconds() // 60)
+        while hi - lo > 1:
+            k = (lo + hi) // 2
+            if (starts[i] + timedelta(minutes=k)).astimezone(tz).utcoffset() == offs[i]:
+                lo = k
+            else:
+                hi = k
+        t = starts[i] + timedelta(minutes=hi)
+        changes.append((t + offs[i], t + offs[i + 1], offs[i], offs[i + 1]))
+    return offs[0], changes
+
+
+def season_event(year, month, tz):
+    s = datetime(year, month, 1, tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+    d = ephem.next_equinox(ephem.Date(s)) if month in (3, 9) else ephem.next_solstice(ephem.Date(s))
+    return d.datetime().replace(tzinfo=timezone.utc).astimezone(tz) + timedelta(seconds=30)
+
+
+def solar_diff(d, obs, tz):
+    obs.date = to_utc_naive(d, tz)
+    t = obs.next_transit(ephem.Sun()).datetime().replace(tzinfo=timezone.utc).astimezone(tz)
+    return round((t - datetime(t.year, t.month, t.day, 12, tzinfo=tz)).total_seconds())
+
+
+def fmt_hms(sec):
+    a = abs(sec)
+    return f"{'+' if sec >= 0 else '-'}{a // 3600}:{a % 3600 // 60:02d}:{a % 60:02d}"
+
+
+def parse_coord(s, axis):
+    s = s.strip()
+    hem = re.search(r"([NSEW])\s*$", s)
+    h = hem.group(1) if hem else None
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", s.replace(",", "."))]
+    if not 1 <= len(nums) <= 3 or (h and h not in ("NS" if axis == "lat" else "EW")):
+        sys.exit(f"Invalid {axis}: {s}")
+    v = sum(x / 60 ** i for i, x in enumerate(nums))
+    if s.startswith("-") or h in ("S", "W"):
+        v = -v
+    if abs(v) > (90 if axis == "lat" else 180):
+        sys.exit(f"{axis} out of range: {s}")
+    return v
+
+
+def fmt_dms(v, pos, neg):
+    t = round(abs(v) * 3600)
+    return f"{t // 3600}°{t % 3600 // 60:02d}'{t % 60:02d}\" {pos if v >= 0 else neg}"
 
 
 def to_utc_naive(d, tz):
@@ -335,7 +417,7 @@ def draw_day(c, ctx, d, x, y, w, h, phase):
 
 def draw_box(c, ctx, x, y, w, h, m, events, n):
     lab = ctx["lab"]
-    days = list(range(1, n + 1, 6))
+    days = [1, 7, 14, 21, 28]
     rows = 1 + len(days)
     sp = min(5 * mm, (h - 3 * mm) / rows)
     fs = min(8, sp * 0.72)
@@ -379,6 +461,37 @@ def draw_cover(c, ctx):
     year_art(c, str(ctx["year"]), x, y, w, h, RED)
 
 
+def info_lines(ctx, m):
+    year, xl, tz, mon = ctx["year"], ctx["xl"], ctx["tz"], ctx["mon_abbr"]
+    items = []
+    if ctx["place"]:
+        items.append((ctx["place"], BOLD, 9, INK))
+    items.append((ctx["coord"], REG, 7, INK))
+    off0, chg = tz_month(tz, year, m)
+    if chg:
+        zone = f"{ctx['tzname']}  {fmt_off(chg[0][2])} → {fmt_off(chg[-1][3])}"
+    else:
+        zone = f"{ctx['tzname']}  {fmt_off(off0)}"
+    items.append((zone, REG, 7, INK))
+    for a, b, _, _ in chg:
+        items.append((f"{xl[0]}: {a.day} {mon[a.month]}, {a:%H:%M} → {b:%H:%M}", REG, 7, RED))
+    if m in (3, 6, 9, 12):
+        t = season_event(year, m, tz)
+        idx = {3: 0, 6: 1, 9: 2, 12: 3}[m]
+        if ctx["lat"] < 0:
+            idx = (idx + 2) % 4
+        items.append((f"{xl[2 + idx]}: {t.day} {mon[t.month]}, {t:%H:%M}", REG, 7, INK))
+    n = calendar.monthrange(year, m)[1]
+    ds = (1, 15, 30 if n >= 30 else 28)
+    items.append((xl[1], REG, 7, INK))
+    items.append(("  |  ".join(f"{d}: {fmt_hms(solar_diff(date(year, m, d), ctx['obs'], tz))}" for d in ds), BOLD, 7, INK))
+    out = []
+    for text, font, size, col in items:
+        for ln in simpleSplit(text, font, size, LW - 6 * mm):
+            out.append((ln, font, size, col))
+    return out
+
+
 def draw_month(c, ctx, m):
     year, lang = ctx["year"], ctx["lang"]
     n = calendar.monthrange(year, m)[1]
@@ -411,15 +524,22 @@ def draw_month(c, ctx, m):
     fill(c, PAPER)
     stroke(c, INK, 1.2)
     c.rect(LX, M, LW, t - M, fill=1, stroke=1)
+    lines = info_lines(ctx, m)
+    bh = sum(sz * 1.4 for _, _, sz, _ in lines) + 5 * mm
     stroke(c, GREY, 0.5)
     yy = t - 9 * mm
-    while yy > M + 14 * mm:
+    while yy > M + bh + 4 * mm:
         c.line(LX + 3 * mm, yy, LX + LW - 3 * mm, yy)
         yy -= 9 * mm
-    fill(c, INK)
-    c.setFont(REG, 6.5)
-    c.drawCentredString(LX + LW / 2, M + 8.5 * mm, ctx["coord"])
-    c.drawCentredString(LX + LW / 2, M + 4 * mm, ctx["tzline"])
+    stroke(c, INK, 0.6)
+    c.line(LX + 3 * mm, M + bh, LX + LW - 3 * mm, M + bh)
+    yc = M + bh - 2 * mm
+    for ln, font, sz, col in lines:
+        yc -= sz * 1.15
+        fill(c, col)
+        c.setFont(font, sz)
+        c.drawString(LX + 3 * mm, yc, ln)
+        yc -= sz * 0.25
 
     xs = (RX, RX + COLW + GAP)
     for cx in xs:
@@ -443,8 +563,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", default="calendar.pdf")
     ap.add_argument("--year", type=int, default=2027)
-    ap.add_argument("--lat", type=float, required=True)
-    ap.add_argument("--lon", type=float, required=True)
+    ap.add_argument("--place", default="")
+    ap.add_argument("--lat", required=True)
+    ap.add_argument("--lon", required=True)
     ap.add_argument("--country", default="IT")
     ap.add_argument("--lang", default="it")
     ap.add_argument("--font")
@@ -454,17 +575,16 @@ def main():
     lang = a.lang.lower()
     if lang not in LABELS:
         sys.exit("Supported languages: " + ", ".join(sorted(LABELS)))
-    if not (-90 <= a.lat <= 90 and -180 <= a.lon <= 180):
-        sys.exit("lat must be in [-90, 90] and lon in [-180, 180]")
+    lat, lon = parse_coord(a.lat, "lat"), parse_coord(a.lon, "lon")
 
     fr, fb = find_fonts(a.font, a.font_bold)
     pdfmetrics.registerFont(TTFont(REG, fr))
     pdfmetrics.registerFont(TTFont(BOLD, fb))
 
     loc = Locale.parse({"no": "nb"}.get(lang, lang))
-    tzname, tz = get_tz(a.lat, a.lon)
+    tzname, tz = get_tz(lat, lon)
     obs = ephem.Observer()
-    obs.lat, obs.lon = str(a.lat), str(a.lon)
+    obs.lat, obs.lon = str(lat), str(lon)
     obs.elevation, obs.pressure, obs.horizon = 0, 0, "-0:34"
 
     abbr = get_day_names("abbreviated", context="stand-alone", locale=loc)
@@ -474,15 +594,18 @@ def main():
         "year_days": 366 if calendar.isleap(a.year) else 365,
         "lang": lang,
         "lab": LABELS[lang],
-        "lat": a.lat,
+        "lat": lat,
+        "place": a.place.strip(),
+        "tzname": tzname,
+        "xl": XL[lang],
+        "mon_abbr": {k: v.rstrip(".") for k, v in get_month_names("abbreviated", context="stand-alone", locale=loc).items()},
         "tz": tz,
         "obs": obs,
         "hol": load_holidays(a.country.upper(), [a.year - 1, a.year, a.year + 1], lang),
         "months": get_month_names("wide", context="stand-alone", locale=loc),
         "wd_full": [cap(full[i]) for i in range(7)],
         "wd_abbr": [cap(abbr[i].rstrip(".")) for i in range(7)],
-        "coord": f"{abs(a.lat):.4f}° {'N' if a.lat >= 0 else 'S'}   {abs(a.lon):.4f}° {'E' if a.lon >= 0 else 'W'}",
-        "tzline": f"{tzname}   {tz_offsets(tz, a.year)}",
+        "coord": f"{fmt_dms(lat, 'N', 'S')}   {fmt_dms(lon, 'E', 'W')}",
     }
 
     out = Path(a.output)
