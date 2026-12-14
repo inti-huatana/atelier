@@ -66,30 +66,47 @@ def fmt_off(o):
     return f"UTC{'+' if m >= 0 else '-'}{abs(m) // 60}" + (f":{abs(m) % 60:02d}" if abs(m) % 60 else "")
 
 
-def load_stats(cache, tz):
+VMAP = {"T": "temperature_2m", "RH": "relative_humidity_2m", "C": "cloud_cover", "W": "wind_speed_10m", "WD": "wind_direction_10m", "G": "wind_gusts_10m", "P": "precipitation",
+        "SW": "shortwave_radiation", "SUN": "sunshine_duration", "ET": "et0_fao_evapotranspiration", "SOIL": "soil_temperature_0_to_7cm", "SNF": "snowfall"}
+
+
+def hourly_frame(cache, tz):
     z = np.load(cache)
-    sec = z["time"].astype("int64") * 60
+    t = z["time"].astype("int64")
+    sec = t * 60
     offs = np.array([datetime.fromtimestamp(int(s), tz).utcoffset().total_seconds() for s in sec]).astype("int64")
     loc = (sec + offs).astype("datetime64[s]")
     dday = loc.astype("datetime64[D]")
     dmon = loc.astype("datetime64[M]")
-    year = dmon.astype("datetime64[Y]").astype(int) + 1970
-    month = dmon.astype(int) % 12 + 1
-    day = (dday - dmon).astype(int) + 1
-    hour = (loc - dday).astype("timedelta64[h]").astype(int)
-    T, RHh, C, W, WD, G, P = (z[k] for k in ("temperature_2m", "relative_humidity_2m", "cloud_cover", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "precipitation"))
+    H = dict(year=dmon.astype("datetime64[Y]").astype(int) + 1970, month=dmon.astype(int) % 12 + 1, day=(dday - dmon).astype(int) + 1,
+             hour=(loc - dday).astype("timedelta64[h]").astype(int), dday=dday.astype(int), grid=z["grid"])
+    for k, v in VMAP.items():
+        if v in z.files:
+            H[k] = z[v]
+    if "snow_depth" in z.files:
+        tl = z["time_land"].astype("int64")
+        i = np.clip(np.searchsorted(tl, t), 0, len(tl) - 1)
+        H["SD"] = np.where(tl[i] == t, z["snow_depth"][i], np.nan)
+        H["grid_land"] = z["grid_land"]
+    return H
 
-    st = np.concatenate([[0], np.flatnonzero(np.diff(dday.astype(int))) + 1])
-    cnt = np.diff(np.append(st, len(sec)))
-    keep = np.ones(len(st), bool)
-    keep[[0, -1]] = False
+
+def load_stats(H, ref=(1991, 2020)):
+    year, month, day, hour = H["year"], H["month"], H["day"], H["hour"]
+    T, RHh, C, W, WD, G, P = (H[k] for k in ("T", "RH", "C", "W", "WD", "G", "P"))
+    rm = (year >= ref[0]) & (year <= ref[1])
+    st = np.concatenate([[0], np.flatnonzero(np.diff(H["dday"])) + 1])
+    cnt = np.diff(np.append(st, len(T)))
+    keep = (cnt >= 23) & (cnt <= 25)
     red = lambda f, a: f.reduceat(a, st)[keep]
     dl = dict(
         y=year[st][keep], m=month[st][keep], d=day[st][keep],
         tmax=red(np.maximum, T), tmin=red(np.minimum, T), rh=red(np.add, RHh) / cnt[keep], rhn=red(np.minimum, RHh),
         cl=red(np.add, C) / cnt[keep], ws=red(np.add, W) / cnt[keep], gu=red(np.maximum, G), pr=red(np.add, P),
     )
-    tpl = np.array([[date(2000, m, d).timetuple().tm_yday - 1 if m and d and d <= calendar.monthrange(2000, m)[1] else 0 for d in range(32)] for m in range(13)] if False else [[(date(2000, m, d).timetuple().tm_yday - 1) if (m >= 1 and 1 <= d <= calendar.monthrange(2000, m)[1]) else 0 for d in range(32)] for m in range(0, 13)])
+    rd = (dl["y"] >= ref[0]) & (dl["y"] <= ref[1])
+    dl = {k: v[rd] for k, v in dl.items()}
+    tpl = np.array([[(date(2000, m, d).timetuple().tm_yday - 1) if (m >= 1 and 1 <= d <= calendar.monthrange(2000, m)[1]) else 0 for d in range(32)] for m in range(0, 13)])
     idx = tpl[dl["m"], dl["d"]]
 
     pc = lambda a, q: np.percentile(a, q)
@@ -101,8 +118,8 @@ def load_stats(cache, tz):
         ann["tmin"][i], ann["tmin_lo"][i], ann["tmin_hi"][i] = dl["tmin"][s].mean(), pc(dl["tmin"][s], 10), pc(dl["tmin"][s], 90)
         ys = np.unique(dl["y"][s])
         tot = np.array([dl["pr"][s & (dl["y"] == y)].sum() for y in ys])
-        rd = np.array([(dl["pr"][s & (dl["y"] == y)] >= 1).sum() for y in ys])
-        ann["pr"][i], ann["pr_lo"][i], ann["pr_hi"][i], ann["rainy"][i] = tot.mean(), pc(tot, 10), pc(tot, 90), rd.mean()
+        rdn = np.array([(dl["pr"][s & (dl["y"] == y)] >= 1).sum() for y in ys])
+        ann["pr"][i], ann["pr_lo"][i], ann["pr_hi"][i], ann["rainy"][i] = tot.mean(), pc(tot, 10), pc(tot, 90), rdn.mean()
         ann["rh"][i], ann["rhn"][i] = dl["rh"][s].mean(), dl["rhn"][s].mean()
         c = dl["cl"][s]
         ann["clear"][i], ann["over"][i] = (c < 25).mean() * 100, (c > 75).mean() * 100
@@ -123,7 +140,7 @@ def load_stats(cache, tz):
     hourly = {}
     for m in range(1, 13):
         for half, (a, b) in enumerate(((1, 15), (16, 31))):
-            sel = (month == m) & (day >= a) & (day <= b)
+            sel = (month == m) & (day >= a) & (day <= b) & rm
             o = {k: np.zeros(24) for k in ("t", "t_lo", "t_hi", "rain", "rh", "clear", "over", "w", "w_lo", "w_hi", "gu")}
             for h in range(24):
                 s = sel & (hour == h)
@@ -135,12 +152,12 @@ def load_stats(cache, tz):
 
     rose = {}
     for m in range(1, 13):
-        s = month == m
+        s = (month == m) & rm
         sec_i = (((WD[s] + 11.25) % 360) // 22.5).astype(int) % 16
         cls = np.digitize(W[s], (2, 4))
         rose[m] = np.array([[((sec_i == k) & (cls == c)).sum() for k in range(16)] for c in range(3)]) / s.sum() * 100
 
-    return dict(ann=ann, daily=daily, hourly=hourly, rose=rose, grid=z["grid"], ref=(int(year.min()), int(year.max())))
+    return dict(ann=ann, daily=daily, hourly=hourly, rose=rose, grid=H["grid"], ref=ref)
 
 
 def page(title, foot=None):
@@ -539,10 +556,12 @@ def sky_page(L, year, place, lat, lon, tz, months, foot):
     return fig
 
 
-def build(out, year, lat, lon, tzname, place, lang, months, cache=None):
+def build(out, year, lat, lon, tzname, place, lang, months, cache=None, H=None, no_sky=False):
     L = CL.get(lang, CL["en"])
     tz = ZoneInfo(tzname)
-    S = load_stats(cache, tz) if cache else None
+    if H is None and cache:
+        H = hourly_frame(cache, tz)
+    S = load_stats(H) if H is not None else None
     pages = []
     with PdfPages(out) as pdf:
         def add(key, fig):
@@ -553,7 +572,8 @@ def build(out, year, lat, lon, tzname, place, lang, months, cache=None):
         foot = L["src"].format(a=S["ref"][0], b=S["ref"][1], la=S["grid"][0], lo=S["grid"][1]) if S else None
         if S:
             add("annual", annual_page(S, L, year, place, months, foot))
-        add("sky", sky_page(L, year, place, lat, lon, tz, months, None))
+        if not no_sky:
+            add("sky", sky_page(L, year, place, lat, lon, tz, months, None))
         if S:
             for m in range(1, 13):
                 add(f"m{m}", month_page(S, L, year, place, months, m, lat, lon, tz, foot))

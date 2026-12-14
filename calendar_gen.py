@@ -615,6 +615,12 @@ def draw_annual(c, ctx):
         draw_list(c, items, px, M, pw, py - M - 8 * mm, 2 if len(panels) == 1 else 1)
 
 
+LB = {
+    "it": dict(week="Sett.", mon="Lun", sun="Dom", wd="Giorni lavorativi", hrs="Ore lavorative", month="Mese", quarter="Trimestre", yr="Anno", lost="Festività nel weekend", hpd="ore al giorno", code="Codice"),
+    "en": dict(week="Wk", mon="Mon", sun="Sun", wd="Working days", hrs="Working hours", month="Month", quarter="Quarter", yr="Year", lost="Holidays on weekends", hpd="hours per day", code="Code"),
+}
+
+
 def draw_cover(c, ctx):
     background(c)
     x, y, w, h = 25 * mm, 80 * mm, PAGE_W - 50 * mm, 260 * mm
@@ -658,6 +664,162 @@ def info_lines(ctx, m):
         for ln in simpleSplit(text, font, size, LW - 6 * mm):
             out.append((ln, font, size, col))
     return out
+
+
+def draw_yeargrid(c, ctx):
+    year, lang, hol = ctx["year"], ctx["lang"], ctx["hol"]
+    background(c)
+    top = PAGE_H - M
+    fill(c, RED)
+    c.rect(M, top - 18 * mm, PAGE_W - 2 * M, 18 * mm, fill=1, stroke=0)
+    fill(c, WHITE)
+    banner(c, f"{year}  {ctx['place'].upper()}".strip(), M, top - 18 * mm, PAGE_W - 2 * M, 18 * mm)
+    gw = (PAGE_W - 2 * M) / 12
+    hy, hh = top - 22 * mm, 9 * mm
+    ch = (hy - hh - M) / 31
+    for m in range(1, 13):
+        x = M + (m - 1) * gw
+        fill(c, RED)
+        c.rect(x + 0.4 * mm, hy - hh, gw - 0.8 * mm, hh, fill=1, stroke=0)
+        fill(c, WHITE)
+        banner(c, up(ctx["months"][m], lang), x, hy - hh, gw, hh, 0.1, 0.5)
+        n = calendar.monthrange(year, m)[1]
+        for d in range(1, 32):
+            y = hy - hh - d * ch
+            if d > n:
+                fill(c, (0.88, 0.88, 0.88))
+                c.rect(x, y, gw, ch, fill=1, stroke=0)
+                continue
+            dt = date(year, m, d)
+            wd = dt.weekday()
+            red = wd == 6 or dt in hol
+            bg = HOL_BG if red else (SAT_BG if wd == 5 else (BR_BG if dt in ctx["bridge_days"] else PAPER))
+            fill(c, bg)
+            c.rect(x, y, gw, ch, fill=1, stroke=0)
+            fill(c, RED if red else INK)
+            c.setFont(BOLD, 11)
+            c.drawString(x + 1.6 * mm, y + ch / 2 - 3.6, str(d))
+            c.setFont(REG, 7)
+            c.drawString(x + 8.6 * mm, y + ch / 2 - 2.5, ctx["wd_abbr"][wd])
+            if wd == 0:
+                fill(c, INK)
+                c.setFont(REG, 6.5)
+                c.drawRightString(x + gw - 1.2 * mm, y + ch - 3.2 * mm, str(dt.isocalendar()[1]))
+            k = ctx["phases"].get(dt)
+            if k is not None:
+                draw_phase(c, x + gw - 3 * mm, y + 2.6 * mm, 1.6 * mm, k, ctx["lat"] < 0)
+    stroke(c, GREY, 0.4)
+    for m in range(13):
+        c.line(M + m * gw, hy - hh, M + m * gw, M)
+    for d in range(32):
+        c.line(M, hy - hh - d * ch, PAGE_W - M, hy - hh - d * ch)
+    stroke(c, INK, 1.6)
+    for m in (3, 6, 9):
+        c.line(M + m * gw, hy, M + m * gw, M)
+    stroke(c, INK, 2)
+    c.rect(M, M, PAGE_W - 2 * M, hy - M, fill=0, stroke=1)
+
+
+def work_days(hol, a, b):
+    d, n = a, 0
+    while d <= b:
+        n += d.weekday() < 5 and d not in hol
+        d += timedelta(days=1)
+    return n
+
+
+def draw_isoweeks(c, ctx):
+    year, lang, hol = ctx["year"], ctx["lang"], ctx["hol"]
+    B = LB.get(lang, LB["en"])
+    mon = ctx["mon_abbr"]
+    background(c)
+    top = PAGE_H - M
+    fill(c, RED)
+    c.rect(M, top - 18 * mm, PAGE_W - 2 * M, 18 * mm, fill=1, stroke=0)
+    fill(c, WHITE)
+    banner(c, f"{B['week']}  {year}", M, top - 18 * mm, PAGE_W - 2 * M, 18 * mm)
+
+    first = date(year, 1, 1) - timedelta(days=date(year, 1, 1).weekday())
+    weeks = []
+    d = first
+    while d <= date(year, 12, 31):
+        weeks.append(d)
+        d += timedelta(days=7)
+    lx, lw = M, 150 * mm
+    ty, th = top - 22 * mm, 8 * mm
+    rh = (ty - th - M) / len(weeks)
+    fill(c, RED)
+    c.rect(lx, ty - th, lw, th, fill=1, stroke=0)
+    fill(c, WHITE)
+    c.setFont(BOLD, 10)
+    cols = [lx + 3 * mm, lx + 38 * mm, lx + 80 * mm, lx + 122 * mm]
+    for xx, tt in zip(cols, (f"{B['week']} / {B['code']}", B["mon"], B["sun"], B["wd"])):
+        c.drawString(xx, ty - th + 2.6 * mm, tt)
+    fmt = lambda x: f"{x.day} {mon[x.month]}" + (f" {x.year}" if x.year != year else "")
+    for i, mo in enumerate(weeks):
+        y = ty - th - (i + 1) * rh
+        su = mo + timedelta(days=6)
+        fill(c, PAPER if i % 2 == 0 else (0.92, 0.93, 0.93))
+        c.rect(lx, y, lw, rh, fill=1, stroke=0)
+        iy, iw, _ = mo.isocalendar()
+        a, b = max(mo, date(year, 1, 1)), min(su, date(year, 12, 31))
+        wdn = work_days(hol, a, b)
+        fill(c, INK)
+        c.setFont(BOLD, 9.5)
+        c.drawString(cols[0], y + rh / 2 - 3.2, f"{iw:02d}")
+        c.setFont(REG, 8.5)
+        c.drawString(cols[0] + 9 * mm, y + rh / 2 - 3, f"{iy % 100:02d}{iw:02d}")
+        c.drawString(cols[1], y + rh / 2 - 3, fmt(mo))
+        c.drawString(cols[2], y + rh / 2 - 3, fmt(su))
+        c.setFont(BOLD, 9.5)
+        c.drawString(cols[3], y + rh / 2 - 3.2, f"{wdn} / 5" if mo >= date(year, 1, 1) and su <= date(year, 12, 31) else f"{wdn}")
+    stroke(c, INK, 1.2)
+    c.rect(lx, M, lw, ty - M, fill=0, stroke=1)
+
+    rx = lx + lw + 6 * mm
+    rw = PAGE_W - M - rx
+    hpd = ctx["hours"]
+    rows = []
+    for q in range(4):
+        for m in range(3 * q + 1, 3 * q + 4):
+            n = calendar.monthrange(year, m)[1]
+            rows.append((cap(ctx["months"][m]), work_days(hol, date(year, m, 1), date(year, m, n)), False))
+        a, b = date(year, 3 * q + 1, 1), date(year, 3 * q + 3, calendar.monthrange(year, 3 * q + 3)[1])
+        rows.append((f"{B['quarter']} {q + 1}", work_days(hol, a, b), True))
+    rows.append((f"{B['yr']} {year}", work_days(hol, date(year, 1, 1), date(year, 12, 31)), True))
+    ry = ty
+    fill(c, RED)
+    c.rect(rx, ry - th, rw, th, fill=1, stroke=0)
+    fill(c, WHITE)
+    c.setFont(BOLD, 10)
+    c.drawString(rx + 3 * mm, ry - th + 2.6 * mm, B["month"])
+    c.drawRightString(rx + rw - 38 * mm, ry - th + 2.6 * mm, B["wd"])
+    c.drawRightString(rx + rw - 3 * mm, ry - th + 2.6 * mm, B["hrs"])
+    rrh = 8.6 * mm
+    for i, (lab, n, tot) in enumerate(rows):
+        y = ry - th - (i + 1) * rrh
+        fill(c, HOL_BG if tot else PAPER)
+        c.rect(rx, y, rw, rrh, fill=1, stroke=0)
+        fill(c, INK)
+        c.setFont(BOLD if tot else REG, 10)
+        c.drawString(rx + 3 * mm, y + rrh / 2 - 3.5, lab)
+        c.drawRightString(rx + rw - 38 * mm, y + rrh / 2 - 3.5, str(n))
+        c.drawRightString(rx + rw - 3 * mm, y + rrh / 2 - 3.5, f"{n * hpd:g}")
+    yb = ry - th - len(rows) * rrh
+    stroke(c, INK, 1.2)
+    c.rect(rx, yb, rw, ry - yb, fill=0, stroke=1)
+    lost = sorted(d for d in hol if d.year == year and d.weekday() >= 5)
+    bh = 14 * mm + 3.8 * mm * max(len(lost), 1)
+    fill(c, PAPER)
+    stroke(c, INK, 1.2)
+    c.rect(rx, yb - 4 * mm - bh, rw, bh, fill=1, stroke=1)
+    fill(c, INK)
+    c.setFont(BOLD, 10)
+    c.drawString(rx + 3 * mm, yb - 4 * mm - 7 * mm, f"{B['lost']}: {len(lost)}")
+    c.setFont(REG, 8.5)
+    for i, d in enumerate(lost):
+        c.drawString(rx + 3 * mm, yb - 4 * mm - 12.5 * mm - i * 3.8 * mm, f"{ctx['wd_abbr'][d.weekday()]} {d.day} {mon[d.month]}: {ctx['hol'].get(d)}"[:64])
+    c.drawString(rx + 3 * mm, yb - 4 * mm - bh + 3 * mm, f"{ctx['hours']:g} {B['hpd']}")
 
 
 def draw_month(c, ctx, m):
@@ -740,6 +902,8 @@ def main():
     ap.add_argument("--font-bold")
     ap.add_argument("--climate", help="npz cache produced by fetch_climate.py")
     ap.add_argument("--no-sky", action="store_true")
+    ap.add_argument("--hours-per-day", type=float, default=8)
+    ap.add_argument("--cache-dir", help="folder for map tile cache")
     a = ap.parse_args()
 
     lang = a.lang.lower()
@@ -781,10 +945,12 @@ def main():
     ctx["bridges"] = compute_bridges(ctx["hol"], a.year)
     ctx["bridge_days"] = {d for _, ds, _ in ctx["bridges"] for d in ds}
     ctx["xl2"] = XL2[lang]
+    ctx["hours"] = a.hours_per_day
+    ctx["phases"] = {t.date(): k for m in range(1, 13) for t, k in moon_events(a.year, m, tz)}
 
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    extras = bool(a.climate) or not a.no_sky
+    extras = True
     tmp = tempfile.TemporaryDirectory()
     cal = Path(tmp.name) / "cal.pdf" if extras else out
     c = canvas.Canvas(str(cal), pagesize=(PAGE_W, PAGE_H), pageCompression=1)
@@ -792,6 +958,10 @@ def main():
     draw_cover(c, ctx)
     c.showPage()
     draw_annual(c, ctx)
+    c.showPage()
+    draw_yeargrid(c, ctx)
+    c.showPage()
+    draw_isoweeks(c, ctx)
     c.showPage()
     for m in range(1, 13):
         draw_month(c, ctx, m)
@@ -801,27 +971,55 @@ def main():
         return
 
     import climate_pages
+    import info_pages
     from pypdf import PdfReader, PdfWriter
 
-    cl = Path(tmp.name) / "climate.pdf"
+    place = a.place.strip()
     months = [cap(ctx["months"][m]) for m in range(1, 13)]
-    keys = climate_pages.build(str(cl), a.year, lat, lon, tzname, a.place.strip(), lang, months, a.climate)
-    pc, pcl = PdfReader(str(cal)), PdfReader(str(cl))
-    cp = {k: pcl.pages[i] for i, k in enumerate(keys)}
+    td = Path(tmp.name)
+    cache_dir = a.cache_dir or str(Path.home() / ".cache" / "calendar_gen")
+    mp, readers = {}, []
+
+    def collect(path, keys):
+        r = PdfReader(str(path))
+        readers.append(r)
+        for k, pg in zip(keys, r.pages):
+            mp[k] = pg
+
+    grid = grid_land = ref = None
+    H = None
+    if a.climate:
+        H = climate_pages.hourly_frame(a.climate, tz)
+        grid, grid_land, ref = H["grid"], H.get("grid_land"), (1991, 2020)
+    keys = info_pages.build_info(str(td / "info.pdf"), a.year, place, lat, lon, tzname, tz, lang, months, cache_dir, grid, grid_land, ref)
+    collect(td / "info.pdf", keys)
+    keys = climate_pages.build(str(td / "climate.pdf"), a.year, lat, lon, tzname, place, lang, months, a.climate, H, a.no_sky)
+    collect(td / "climate.pdf", keys)
+    if H is not None:
+        import climate_extra
+        keys = climate_extra.build_extra(str(td / "extra.pdf"), H, a.year, place, lang, months)
+        collect(td / "extra.pdf", keys)
+
+    pc = PdfReader(str(cal))
     w = PdfWriter()
-    w.add_page(pc.pages[0])
-    w.add_page(pc.pages[1])
-    for k in ("annual", "sky"):
-        if k in cp:
-            w.add_page(cp[k])
+    rl = lambda i: w.add_page(pc.pages[i])
+    mpp = lambda k: w.add_page(mp[k]) if k in mp else None
+    rl(0)
+    mpp("place")
+    rl(1)
+    rl(2)
+    rl(3)
+    for k in ("clock", "annual", "frost", "water", "energy", "useful", "anomaly", "sky", "moon", "scales"):
+        mpp(k)
     for m in range(1, 13):
-        w.add_page(pc.pages[1 + m])
-        if f"m{m}" in cp:
-            w.add_page(cp[f"m{m}"])
+        rl(3 + m)
+        mpp(f"m{m}")
+    mpp("guide")
     w.add_metadata({"/Title": str(a.year)})
     with open(out, "wb") as f:
         w.write(f)
     tmp.cleanup()
+
 
 if __name__ == "__main__":
     main()

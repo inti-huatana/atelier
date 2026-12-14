@@ -1,0 +1,10 @@
+reportlab
+holidays
+ephem
+babel
+timezonefinder
+tzdata
+matplotlib
+numpy
+pillow
+pypdf
