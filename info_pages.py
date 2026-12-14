@@ -31,7 +31,7 @@ TX = {
         bn=("Calma", "Bava di vento", "Brezza leggera", "Brezza tesa", "Vento moderato", "Vento teso", "Vento fresco", "Vento forte", "Burrasca", "Burrasca forte", "Tempesta", "Tempesta violenta", "Uragano"),
         uvn=("Basso", "Moderato", "Alto", "Molto alto", "Estremo"), rn=("Debole", "Moderata", "Forte", "Violenta"), rd="Giornata: ≥1 mm piovosa, ≥10 mm forte, ≥20 mm molto forte",
         cloud="Nuvolosità giornaliera: sereno <25%, variabile 25-75%, coperto >75%", hourly="mm/h",
-        place="SCHEDA DEL LUOGO", lat="Latitudine", lon="Longitudine", elev="Quota", tz="Fuso orario", dstr="Ora legale", era="Cella ERA5", land="Cella ERA5-Land", dist="distanza dal luogo", period="Periodo di riferimento",
+        place="SCHEDA DEL LUOGO", coast="Distanza dalla costa", coastal="entro la soglia: luogo costiero", lat="Latitudine", lon="Longitudine", elev="Quota", tz="Fuso orario", dstr="Ora legale", era="Cella ERA5", land="Cella ERA5-Land", dist="distanza dal luogo", period="Periodo di riferimento",
         map_c="Mappa topografica", att="Mappa: © OpenStreetMap contributors, SRTM | stile: © OpenTopoMap (CC-BY-SA)", nomap="Mappa non disponibile (rete o tile non raggiungibili).", m="m", km="km",
     ),
     "en": dict(
@@ -47,7 +47,7 @@ TX = {
         bn=("Calm", "Light air", "Light breeze", "Gentle breeze", "Moderate breeze", "Fresh breeze", "Strong breeze", "Near gale", "Gale", "Strong gale", "Storm", "Violent storm", "Hurricane force"),
         uvn=("Low", "Moderate", "High", "Very high", "Extreme"), rn=("Light", "Moderate", "Heavy", "Violent"), rd="Day: ≥1 mm rainy, ≥10 mm heavy, ≥20 mm very heavy",
         cloud="Daily cloud cover: clear <25%, partly 25-75%, overcast >75%", hourly="mm/h",
-        place="PLACE SHEET", lat="Latitude", lon="Longitude", elev="Elevation", tz="Time zone", dstr="Daylight saving", era="ERA5 cell", land="ERA5-Land cell", dist="distance from the place", period="Reference period",
+        place="PLACE SHEET", coast="Distance from coast", coastal="within threshold: coastal place", lat="Latitude", lon="Longitude", elev="Elevation", tz="Time zone", dstr="Daylight saving", era="ERA5 cell", land="ERA5-Land cell", dist="distance from the place", period="Reference period",
         map_c="Topographic map", att="Map: © OpenStreetMap contributors, SRTM | style: © OpenTopoMap (CC-BY-SA)", nomap="Map not available (network or tiles unreachable).", m="m", km="km",
     ),
 }
@@ -450,7 +450,7 @@ def hav(lat1, lon1, lat2, lon2):
     return 12742 * math.asin(math.sqrt(a))
 
 
-def place_page(T, year, place, lat, lon, tzname, tz, grid, grid_land, ref, cache_dir, mon_abbr):
+def place_page(T, year, place, lat, lon, tzname, tz, grid, grid_land, ref, cache_dir, mon_abbr, coast=None):
     fig = page(f"{T['place']}")
     cache = Path(cache_dir)
     el = None
@@ -476,6 +476,8 @@ def place_page(T, year, place, lat, lon, tzname, tz, grid, grid_land, ref, cache
         lines.append((f"{T['era']}: {grid[0]:.2f}°, {grid[1]:.2f}° ({T['dist']}: {hav(lat, lon, grid[0], grid[1]):.1f} {T['km']}), {T['elev']} {grid[2]:.0f} {T['m']}", 13, False))
     if grid_land is not None:
         lines.append((f"{T['land']}: {grid_land[0]:.2f}°, {grid_land[1]:.2f}° ({T['dist']}: {hav(lat, lon, grid_land[0], grid_land[1]):.1f} {T['km']})", 13, False))
+    if coast:
+        lines.append((f"{T['coast']}: {coast[0]:.1f} {T['km']}" + (f" ({T['coastal']})" if coast[1] else ""), 13, False))
     if ref:
         lines.append((f"{T['period']}: {ref[0]}-{ref[1]}", 13, False))
     y = 0.925
@@ -591,7 +593,7 @@ GUIDE = {
             "Le informazioni sono indicative e non sostituiscono previsioni ufficiali, efemeridi o consulenza professionale.",
         ]),
         ("Fonti e crediti", [
-            "Dati: Copernicus Climate Change Service (ERA5, ERA5-Land) tramite Open-Meteo.com, licenza CC BY 4.0.",
+            "Dati: Copernicus Climate Change Service (ERA5, ERA5-Land) tramite Open-Meteo.com, licenza CC BY 4.0. Fulmini (se inclusi): NASA LIS/OTD, GHRC DAAC. Mare (se incluso): Open-Meteo Marine API; linea di costa Natural Earth, pubblico dominio.",
             "Mappa: © OpenStreetMap contributors (ODbL), SRTM, stile OpenTopoMap (CC-BY-SA); quota da AWS Terrain Tiles.",
             "Festività: libreria Python holidays. Astronomia: PyEphem. Fusi orari: database IANA tz e timezonefinder. Mesi e giorni: Babel. Grafici: Matplotlib, ReportLab.",
             "Riferimenti: Hersbach et al. 2020, QJRMS, doi:10.1002/qj.3803 (ERA5); Muñoz-Sabater et al. 2021, ESSD, doi:10.5194/essd-13-4349-2021 (ERA5-Land); WMO-No. 1203 (2017), norme climatiche; Meeus, Astronomical Algorithms (1998), eclissi.",
@@ -628,7 +630,7 @@ GUIDE = {
             "The information is indicative and does not replace official forecasts, ephemerides or professional advice.",
         ]),
         ("Sources and credits", [
-            "Data: Copernicus Climate Change Service (ERA5, ERA5-Land) via Open-Meteo.com, CC BY 4.0 license.",
+            "Data: Copernicus Climate Change Service (ERA5, ERA5-Land) via Open-Meteo.com, CC BY 4.0 license. Lightning (if included): NASA LIS/OTD, GHRC DAAC. Sea (if included): Open-Meteo Marine API; coastline from Natural Earth, public domain.",
             "Map: © OpenStreetMap contributors (ODbL), SRTM, OpenTopoMap style (CC-BY-SA); elevation from AWS Terrain Tiles.",
             "Holidays: Python library holidays. Astronomy: PyEphem. Time zones: IANA tz database and timezonefinder. Months and days: Babel. Charts: Matplotlib, ReportLab.",
             "References: Hersbach et al. 2020, QJRMS, doi:10.1002/qj.3803 (ERA5); Muñoz-Sabater et al. 2021, ESSD, doi:10.5194/essd-13-4349-2021 (ERA5-Land); WMO-No. 1203 (2017), climate normals; Meeus, Astronomical Algorithms (1998), eclipses.",
@@ -655,13 +657,13 @@ def guide_page(lang):
     return fig
 
 
-def build_info(out, year, place, lat, lon, tzname, tz, lang, months, cache_dir, grid=None, grid_land=None, ref=None):
+def build_info(out, year, place, lat, lon, tzname, tz, lang, months, cache_dir, grid=None, grid_land=None, ref=None, coast=None):
     from matplotlib.backends.backend_pdf import PdfPages
     T = TX.get(lang, TX["en"])
     ab = {i + 1: m[:3] for i, m in enumerate(months)}
     keys = []
     with PdfPages(out) as pdf:
-        for k, fig in (("place", place_page(T, year, place, lat, lon, tzname, tz, grid, grid_land, ref, cache_dir, ab)),
+        for k, fig in (("place", place_page(T, year, place, lat, lon, tzname, tz, grid, grid_land, ref, cache_dir, ab, coast)),
                        ("clock", world_clock(T, year, place, tzname, tz, ab)),
                        ("moon", moon_page(T, year, place, lat, tz, months, ab, lang)),
                        ("scales", scales_page(T, year)),

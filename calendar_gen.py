@@ -903,7 +903,10 @@ def main():
     ap.add_argument("--climate", help="npz cache produced by fetch_climate.py")
     ap.add_argument("--no-sky", action="store_true")
     ap.add_argument("--hours-per-day", type=float, default=8)
-    ap.add_argument("--cache-dir", help="folder for map tile cache")
+    ap.add_argument("--cache-dir", help="folder for map tile and coastline cache")
+    ap.add_argument("--marine", help="npz produced by fetch_marine.py")
+    ap.add_argument("--lis", help="npz produced by fetch_lis.py")
+    ap.add_argument("--coast-km", type=float, default=5)
     a = ap.parse_args()
 
     lang = a.lang.lower()
@@ -991,7 +994,15 @@ def main():
     if a.climate:
         H = climate_pages.hourly_frame(a.climate, tz)
         grid, grid_land, ref = H["grid"], H.get("grid_land"), (1991, 2020)
-    keys = info_pages.build_info(str(td / "info.pdf"), a.year, place, lat, lon, tzname, tz, lang, months, cache_dir, grid, grid_land, ref)
+    coast_info = None
+    try:
+        import coast
+        r = coast.coast_distance(lat, lon, coast.load_coast(cache_dir))
+        if r is not None:
+            coast_info = (r[0], r[0] <= a.coast_km)
+    except Exception as e:
+        print(f"coastline unavailable: {e}", file=sys.stderr)
+    keys = info_pages.build_info(str(td / "info.pdf"), a.year, place, lat, lon, tzname, tz, lang, months, cache_dir, grid, grid_land, ref, coast_info)
     collect(td / "info.pdf", keys)
     keys = climate_pages.build(str(td / "climate.pdf"), a.year, lat, lon, tzname, place, lang, months, a.climate, H, a.no_sky)
     collect(td / "climate.pdf", keys)
@@ -999,6 +1010,17 @@ def main():
         import climate_extra
         keys = climate_extra.build_extra(str(td / "extra.pdf"), H, a.year, place, lang, months)
         collect(td / "extra.pdf", keys)
+
+    if a.marine:
+        if coast_info is not None and not coast_info[1]:
+            print(f"marine page skipped: the place is {coast_info[0]:.1f} km from the coast (> {a.coast_km} km)", file=sys.stderr)
+        else:
+            import marine_pages
+            collect_keys = marine_pages.build_marine(str(td / "marine.pdf"), a.marine, a.year, place, lang, months)
+            collect(td / "marine.pdf", collect_keys)
+    if a.lis:
+        import lightning_pages
+        collect(td / "lightning.pdf", lightning_pages.build_lightning(str(td / "lightning.pdf"), a.lis, a.year, place, lang, months))
 
     pc = PdfReader(str(cal))
     w = PdfWriter()
@@ -1009,7 +1031,7 @@ def main():
     rl(1)
     rl(2)
     rl(3)
-    for k in ("clock", "annual", "frost", "water", "energy", "useful", "anomaly", "sky", "moon", "scales"):
+    for k in ("clock", "annual", "frost", "water", "marine", "lightning", "energy", "useful", "anomaly", "sky", "moon", "scales"):
         mpp(k)
     for m in range(1, 13):
         rl(3 + m)
