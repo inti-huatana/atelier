@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+import argparse
+import calendar
+import sys
+from datetime import date, datetime, timedelta, timezone
+from math import cos, pi, sin
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import ephem
+import holidays
+from babel import Locale
+from babel.dates import get_day_names, get_month_names
+from reportlab.lib.units import mm
+from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
+from timezonefinder import TimezoneFinder
+
+PAGE_W, PAGE_H = 297 * mm, 420 * mm
+PINK = (0.957, 0.737, 0.737)
+RED = (0.79, 0.11, 0.17)
+PAPER = (0.96, 0.97, 0.97)
+INK = (0.12, 0.10, 0.09)
+GREY = (0.62, 0.62, 0.62)
+WHITE = (1, 1, 1)
+
+M = 8 * mm
+LX, LW = M, 88 * mm
+RX, RW = 100 * mm, 189 * mm
+COLW = 92 * mm
+GAP = RW - 2 * COLW
+BAN_H = 22 * mm
+GRID_TOP = PAGE_H - M - BAN_H - 4 * mm
+GRID_BOT = M
+RH = (GRID_TOP - GRID_BOT) / 16
+
+REG, BOLD = "Serif", "Serif-Bold"
+
+# note, sun, moon, sunrise, sunset, day, week
+LABELS = {
+    "it": ("NOTE", "IL SOLE", "LA LUNA", "Sorge", "Tramonto", "Giorno", "Sett."),
+    "en": ("NOTES", "THE SUN", "THE MOON", "Rise", "Set", "Day", "Wk"),
+    "fr": ("NOTES", "LE SOLEIL", "LA LUNE", "Lever", "Coucher", "Jour", "Sem."),
+    "es": ("NOTAS", "EL SOL", "LA LUNA", "Salida", "Puesta", "Día", "Sem."),
+    "pt": ("NOTAS", "O SOL", "A LUA", "Nascer", "Pôr", "Dia", "Sem."),
+    "ro": ("NOTE", "SOARELE", "LUNA", "Răsărit", "Apus", "Ziua", "Săpt."),
+    "nl": ("NOTITIES", "DE ZON", "DE MAAN", "Opkomst", "Ondergang", "Dag", "Wk"),
+    "cs": ("POZNÁMKY", "SLUNCE", "MĚSÍC", "Východ", "Západ", "Den", "Týd."),
+    "sk": ("POZNÁMKY", "SLNKO", "MESIAC", "Východ", "Západ", "Deň", "Týž."),
+    "sl": ("ZAPISKI", "SONCE", "LUNA", "Vzhod", "Zahod", "Dan", "Ted."),
+    "hr": ("BILJEŠKE", "SUNCE", "MJESEC", "Izlazak", "Zalazak", "Dan", "Tj."),
+    "sq": ("SHËNIME", "DIELLI", "HËNA", "Lindja", "Perëndimi", "Dita", "Java"),
+    "bg": ("БЕЛЕЖКИ", "СЛЪНЦЕ", "ЛУНА", "Изгрев", "Залез", "Ден", "Седм."),
+    "el": ("ΣΗΜΕΙΩΣΕΙΣ", "ΗΛΙΟΣ", "ΣΕΛΗΝΗ", "Ανατολή", "Δύση", "Ημέρα", "Εβδ."),
+    "tr": ("NOTLAR", "GÜNEŞ", "AY", "Doğuş", "Batış", "Gün", "Hf."),
+    "uk": ("НОТАТКИ", "СОНЦЕ", "МІСЯЦЬ", "Схід", "Захід", "День", "Тиж."),
+    "fi": ("MUISTIINPANOT", "AURINKO", "KUU", "Nousu", "Lasku", "Päivä", "Vk"),
+    "hu": ("JEGYZETEK", "NAP", "HOLD", "Napkelte", "Napnyugta", "Nap", "Hét"),
+    "sv": ("ANTECKNINGAR", "SOLEN", "MÅNEN", "Uppgång", "Nedgång", "Dag", "V."),
+    "no": ("NOTATER", "SOLEN", "MÅNEN", "Soloppgang", "Solnedgang", "Dag", "Uke"),
+    "da": ("NOTER", "SOLEN", "MÅNEN", "Opgang", "Nedgang", "Dag", "Uge"),
+    "pl": ("NOTATKI", "SŁOŃCE", "KSIĘŻYC", "Wschód", "Zachód", "Dzień", "Tyg."),
+    "et": ("MÄRKMED", "PÄIKE", "KUU", "Tõus", "Loojang", "Päev", "Näd."),
+    "lt": ("PASTABOS", "SAULĖ", "MĖNULIS", "Patekėjimas", "Nusileidimas", "Diena", "Sav."),
+    "lv": ("PIEZĪMES", "SAULE", "MĒNESS", "Saullēkts", "Saulriets", "Diena", "Ned."),
+    "is": ("ATHUGASEMDIR", "SÓLIN", "TUNGLIÐ", "Sólris", "Sólsetur", "Dagur", "Vika"),
+    "ga": ("NÓTAÍ", "AN GHRIAN", "AN GHEALACH", "Éirí", "Luí", "Lá", "Seacht."),
+    "sr": ("БЕЛЕШКЕ", "СУНЦЕ", "МЕСЕЦ", "Излазак", "Залазак", "Дан", "Нед."),
+}
+
+SAINT_FRANCIS = {"it": "San Francesco d'Assisi, patrono d'Italia"}
+
+FONT_PAIRS = [
+    ("LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf"),
+    ("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf"),
+    ("times.ttf", "timesbd.ttf"),
+    ("Times New Roman.ttf", "Times New Roman Bold.ttf"),
+]
+FONT_DIRS = [
+    "/usr/share/fonts", "/usr/local/share/fonts", "~/.fonts", "~/.local/share/fonts",
+    "/Library/Fonts", "/System/Library/Fonts/Supplemental", "~/Library/Fonts", "C:/Windows/Fonts",
+]
+
+
+def find_fonts(reg, bold):
+    if reg:
+        return reg, bold or reg
+    for r, b in FONT_PAIRS:
+        for d in FONT_DIRS:
+            d = Path(d).expanduser()
+            if not d.is_dir():
+                continue
+            fr, fb = next(d.rglob(r), None), next(d.rglob(b), None)
+            if fr and fb:
+                return str(fr), str(fb)
+    sys.exit("No serif TTF font found: pass --font and --font-bold")
+
+
+def up(s, lang):
+    if lang == "tr":
+        s = s.replace("i", "İ").replace("ı", "I")
+    return s.upper()
+
+
+def cap(s):
+    return s[:1].upper() + s[1:]
+
+
+def fit(text, font, size, max_w):
+    w = pdfmetrics.stringWidth(text, font, size)
+    return size if w <= max_w else size * max_w / w
+
+
+def fill(c, col):
+    c.setFillColorRGB(*col)
+
+
+def stroke(c, col, lw):
+    c.setStrokeColorRGB(*col)
+    c.setLineWidth(lw)
+
+
+def spaced(c, s, font, size, cs, cx, y):
+    w = pdfmetrics.stringWidth(s, font, size) + cs * (len(s) - 1)
+    t = c.beginText(cx - w / 2, y)
+    t.setFont(font, size)
+    t.setCharSpace(cs)
+    t.textOut(s)
+    t.setCharSpace(0)
+    c.drawText(t)
+
+
+def banner(c, text, x, y, w, h, cs_ratio=0.3, maxr=0.8):
+    sw1 = pdfmetrics.stringWidth(text, BOLD, 1)
+    s = min(maxr * h, 0.92 * w / (sw1 + cs_ratio * (len(text) - 1)))
+    spaced(c, text, BOLD, s, cs_ratio * s, x + w / 2, y + (h - 0.7 * s) / 2)
+
+
+def year_art(c, text, x, y, w, h, color):
+    s = 0.9 * w / pdfmetrics.stringWidth(text, BOLD, 1)
+    k = min(3.5, 0.78 * h / (0.72 * s))
+    c.saveState()
+    fill(c, color)
+    c.translate(x + w / 2, y + 0.11 * h)
+    c.scale(1, k)
+    c.setFont(BOLD, s)
+    c.drawCentredString(0, 0, text)
+    c.restoreState()
+
+
+def background(c):
+    fill(c, PINK)
+    c.rect(0, 0, PAGE_W, PAGE_H, fill=1, stroke=0)
+
+
+def load_holidays(country, years, lang):
+    hol = None
+    for kw in ({"language": lang}, {}):
+        try:
+            hol = holidays.country_holidays(country, years=years, **kw)
+            break
+        except Exception:
+            continue
+    if hol is None:
+        sys.exit(f"Country not supported by the holidays package: {country}")
+    if country.upper() == "IT":
+        for y in years:
+            d = date(y, 10, 4)
+            if y >= 2026 and d not in hol:
+                hol[d] = SAINT_FRANCIS.get(lang, "Saint Francis of Assisi")
+    return hol
+
+
+def get_tz(lat, lon):
+    name = TimezoneFinder().timezone_at(lng=lon, lat=lat)
+    if name is None:
+        h = round(lon / 15)
+        name = "UTC" if h == 0 else f"Etc/GMT{-h:+d}"
+    return name, ZoneInfo(name)
+
+
+def fmt_off(o):
+    m = int(o.total_seconds() // 60)
+    return f"UTC{'+' if m >= 0 else '-'}{abs(m) // 60:02d}:{abs(m) % 60:02d}"
+
+
+def tz_offsets(tz, year):
+    offs = []
+    for mth in range(1, 13):
+        s = fmt_off(datetime(year, mth, 15, tzinfo=tz).utcoffset())
+        if s not in offs:
+            offs.append(s)
+    return " / ".join(offs)
+
+
+def to_utc_naive(d, tz):
+    return datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def sun_times(d, obs, tz):
+    start = to_utc_naive(d, tz)
+    out = []
+    for fn in (obs.next_rising, obs.next_setting):
+        obs.date = start
+        try:
+            t = fn(ephem.Sun(), use_center=True).datetime().replace(tzinfo=timezone.utc).astimezone(tz)
+        except (ephem.AlwaysUpError, ephem.NeverUpError):
+            out.append("--")
+            continue
+        t += timedelta(seconds=30)
+        out.append(t.strftime("%H:%M") if t.date() == d else "--")
+    return out
+
+
+def moon_events(year, month, tz):
+    start = datetime(year, month, 1, tzinfo=tz)
+    end = datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=tz)
+    s = start.astimezone(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+    fns = (ephem.next_new_moon, ephem.next_first_quarter_moon, ephem.next_full_moon, ephem.next_last_quarter_moon)
+    ev = []
+    for k, fn in enumerate(fns):
+        d = ephem.Date(s)
+        while True:
+            d = fn(d)
+            t = d.datetime().replace(tzinfo=timezone.utc).astimezone(tz) + timedelta(seconds=30)
+            if t >= end:
+                break
+            if t >= start:
+                ev.append((t, k))
+    ev.sort()
+    return ev
+
+
+def draw_phase(c, cx, cy, r, k, flip):
+    stroke(c, INK, max(0.5, r * 0.12))
+    if k == 0:
+        fill(c, INK)
+        c.circle(cx, cy, r, fill=1, stroke=1)
+        return
+    fill(c, WHITE)
+    c.circle(cx, cy, r, fill=1, stroke=1)
+    if k in (1, 3):
+        right = (k == 1) != flip
+        fill(c, INK)
+        p = c.beginPath()
+        p.moveTo(cx, cy + r)
+        p.arcTo(cx - r, cy - r, cx + r, cy + r, 90, -180 if right else 180)
+        p.close()
+        c.drawPath(p, fill=1, stroke=0)
+        c.circle(cx, cy, r, fill=0, stroke=1)
+
+
+def draw_sun(c, cx, cy, r):
+    fill(c, RED)
+    stroke(c, RED, r * 0.14)
+    c.circle(cx, cy, r * 0.55, fill=1, stroke=0)
+    for k in range(12):
+        a = k * pi / 6
+        c.line(cx + r * 0.7 * cos(a), cy + r * 0.7 * sin(a), cx + r * cos(a), cy + r * sin(a))
+
+
+def draw_mini(c, ctx, x, top, w, h, y, m):
+    lang, hol = ctx["lang"], ctx["hol"]
+    band, head = 9 * mm, 5.5 * mm
+    fill(c, PAPER)
+    stroke(c, INK, 1)
+    c.rect(x, top - h, w, h, fill=1, stroke=1)
+    fill(c, RED)
+    c.rect(x, top - band, w, band, fill=1, stroke=0)
+    fill(c, WHITE)
+    banner(c, f"{up(ctx['months'][m], lang)} {y}", x, top - band, w, band, 0.25, 0.55)
+    cw = w / 7
+    rh = (h - band - head) / 6
+    stroke(c, GREY, 0.4)
+    for i in range(1, 7):
+        c.line(x + cw * i, top - band, x + cw * i, top - h)
+    for i in range(7):
+        name = ctx["wd_abbr"][i]
+        fill(c, RED if i == 6 else INK)
+        c.setFont(BOLD, fit(name, BOLD, 5.5, cw - 1 * mm))
+        c.drawCentredString(x + cw * (i + 0.5), top - band - head + 1.6 * mm, name)
+    size = min(11, rh * 0.55)
+    c.setFont(BOLD, size)
+    for r, wk in enumerate(calendar.monthcalendar(y, m)):
+        for i, dd in enumerate(wk):
+            if not dd:
+                continue
+            dt = date(y, m, dd)
+            fill(c, RED if (i == 6 or dt in hol) else INK)
+            c.drawCentredString(x + cw * (i + 0.5), top - band - head - (r + 1) * rh + (rh - 0.66 * size) / 2, str(dd))
+
+
+def draw_day(c, ctx, d, x, y, w, h, phase):
+    hol = ctx["hol"]
+    red = d in hol or d.weekday() == 6
+    fill(c, RED if red else INK)
+    fs = 0.56 * h
+    c.setFont(BOLD, fs)
+    c.drawString(x + 2.5 * mm, y + h / 2 - 0.33 * fs, str(d.day))
+    wx = x + 0.27 * w
+    avail = x + 0.60 * w - wx - 1 * mm
+    name = ctx["wd_full"][d.weekday()]
+    c.setFont(BOLD, fit(name, BOLD, 0.24 * h, avail))
+    c.drawString(wx, y + 0.50 * h, name)
+    hn = hol.get(d)
+    if hn:
+        fill(c, RED)
+        size = 7
+        lines = simpleSplit(hn, REG, size, avail)
+        while len(lines) > 2 and size > 4.5:
+            size -= 0.25
+            lines = simpleSplit(hn, REG, size, avail)
+        c.setFont(REG, size)
+        for i, ln in enumerate(lines[:2]):
+            c.drawString(wx, y + 0.36 * h - i * (size + 1.2), ln)
+    fill(c, INK)
+    if d.isoweekday() == 1 or d.day == 1:
+        n = d.isocalendar()[1]
+        lab = f"{n}ª {ctx['lab'][6]}" if ctx["lang"] == "it" else f"{ctx['lab'][6]} {n}"
+        c.setFont(REG, 7)
+        c.drawRightString(x + w - 2 * mm, y + 0.86 * h, lab)
+    stroke(c, GREY, 0.4)
+    for f in (0.74, 0.58, 0.42, 0.27):
+        c.line(x + 0.60 * w, y + f * h, x + w - 2 * mm, y + f * h)
+    doy = d.timetuple().tm_yday
+    c.setFont(BOLD, 8)
+    c.drawString(x + 0.60 * w, y + 0.08 * h, f"{doy}-{ctx['year_days'] - doy}")
+    if phase is not None:
+        draw_phase(c, x + w - 5 * mm, y + 0.13 * h, 2.2 * mm, phase, ctx["lat"] < 0)
+    stroke(c, INK, 0.8)
+    c.line(x, y, x + w, y)
+
+
+def draw_box(c, ctx, x, y, w, h, m, events, n):
+    lab = ctx["lab"]
+    days = list(range(1, n + 1, 6))
+    rows = 1 + len(days)
+    sp = min(5 * mm, (h - 3 * mm) / rows)
+    fs = min(8, sp * 0.72)
+    top = y + h - 1.5 * mm
+    draw_sun(c, x + 7 * mm, y + h / 2, 5.5 * mm)
+    xs = x + 14 * mm
+    xr, xt = xs + 14 * mm, xs + 27.5 * mm
+    xm = x + 58 * mm
+
+    def base(i):
+        return top - (i + 1) * sp + 0.28 * sp
+
+    fill(c, RED)
+    for txt, tx, mw in ((lab[1], xs, 13.5 * mm), (lab[3], xr, 12.5 * mm), (lab[4], xt, 12.5 * mm)):
+        c.setFont(BOLD, fit(txt, BOLD, fs, mw))
+        c.drawString(tx, base(0), txt)
+    c.setFont(BOLD, fit(lab[2], BOLD, fs, x + w - 2 * mm - xm))
+    c.drawString(xm, base(0), lab[2])
+    fill(c, INK)
+    c.setFont(REG, fs)
+    for i, d in enumerate(days, start=1):
+        rise, sset = sun_times(date(ctx["year"], m, d), ctx["obs"], ctx["tz"])
+        c.drawString(xs, base(i), f"{lab[5]} {d}")
+        c.drawString(xr, base(i), rise)
+        c.drawString(xt, base(i), sset)
+    r = min(1.5 * mm, sp * 0.4)
+    for i, (t, k) in enumerate(events[: rows - 1], start=1):
+        draw_phase(c, xm + 2 * mm, base(i) + 0.3 * fs, r, k, ctx["lat"] < 0)
+        fill(c, INK)
+        c.setFont(REG, fs)
+        c.drawString(xm + 6 * mm, base(i), f"{t.day:02d}")
+        c.drawString(xm + 12 * mm, base(i), t.strftime("%H:%M"))
+
+
+def draw_cover(c, ctx):
+    background(c)
+    x, y, w, h = 30 * mm, 110 * mm, PAGE_W - 60 * mm, 200 * mm
+    fill(c, PAPER)
+    stroke(c, INK, 2.5)
+    c.rect(x, y, w, h, fill=1, stroke=1)
+    year_art(c, str(ctx["year"]), x, y, w, h, RED)
+
+
+def draw_month(c, ctx, m):
+    year, lang = ctx["year"], ctx["lang"]
+    n = calendar.monthrange(year, m)[1]
+    background(c)
+
+    fill(c, RED)
+    c.rect(RX, PAGE_H - M - BAN_H, RW, BAN_H, fill=1, stroke=0)
+    fill(c, WHITE)
+    banner(c, up(ctx["months"][m], lang), RX, PAGE_H - M - BAN_H, RW, BAN_H)
+
+    top = PAGE_H - M
+    yh = 80 * mm
+    fill(c, PAPER)
+    stroke(c, INK, 1.2)
+    c.rect(LX, top - yh, LW, yh, fill=1, stroke=1)
+    year_art(c, str(year), LX, top - yh, LW, yh, RED)
+    t = top - yh - 3 * mm
+    prev = (year, m - 1) if m > 1 else (year - 1, 12)
+    nxt = (year, m + 1) if m < 12 else (year + 1, 1)
+    draw_mini(c, ctx, LX, t, LW, 52 * mm, *prev)
+    t -= 55 * mm
+    draw_mini(c, ctx, LX, t, LW, 52 * mm, *nxt)
+    t -= 55 * mm
+    nh = 14 * mm
+    fill(c, RED)
+    c.rect(LX, t - nh, LW, nh, fill=1, stroke=0)
+    fill(c, WHITE)
+    banner(c, ctx["lab"][0], LX, t - nh, LW, nh, 0.6, 0.55)
+    t -= nh
+    fill(c, PAPER)
+    stroke(c, INK, 1.2)
+    c.rect(LX, M, LW, t - M, fill=1, stroke=1)
+    stroke(c, GREY, 0.5)
+    yy = t - 9 * mm
+    while yy > M + 14 * mm:
+        c.line(LX + 3 * mm, yy, LX + LW - 3 * mm, yy)
+        yy -= 9 * mm
+    fill(c, INK)
+    c.setFont(REG, 6.5)
+    c.drawCentredString(LX + LW / 2, M + 8.5 * mm, ctx["coord"])
+    c.drawCentredString(LX + LW / 2, M + 4 * mm, ctx["tzline"])
+
+    xs = (RX, RX + COLW + GAP)
+    for cx in xs:
+        fill(c, PAPER)
+        c.rect(cx, GRID_BOT, COLW, GRID_TOP - GRID_BOT, fill=1, stroke=0)
+    events = moon_events(year, m, ctx["tz"])
+    phase = {}
+    for t_, k in events:
+        phase.setdefault(t_.day, k)
+    for day in range(1, n + 1):
+        col, row = divmod(day - 1, 16)
+        draw_day(c, ctx, date(year, m, day), xs[col], GRID_TOP - (row + 1) * RH, COLW, RH, phase.get(day))
+    box_h = (32 - n) * RH
+    draw_box(c, ctx, xs[1], GRID_BOT, COLW, box_h, m, events, n)
+    stroke(c, INK, 2.5)
+    for cx in xs:
+        c.rect(cx, GRID_BOT, COLW, GRID_TOP - GRID_BOT, fill=0, stroke=1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--output", default="calendar.pdf")
+    ap.add_argument("--year", type=int, default=2027)
+    ap.add_argument("--lat", type=float, required=True)
+    ap.add_argument("--lon", type=float, required=True)
+    ap.add_argument("--country", default="IT")
+    ap.add_argument("--lang", default="it")
+    ap.add_argument("--font")
+    ap.add_argument("--font-bold")
+    a = ap.parse_args()
+
+    lang = a.lang.lower()
+    if lang not in LABELS:
+        sys.exit("Supported languages: " + ", ".join(sorted(LABELS)))
+    if not (-90 <= a.lat <= 90 and -180 <= a.lon <= 180):
+        sys.exit("lat must be in [-90, 90] and lon in [-180, 180]")
+
+    fr, fb = find_fonts(a.font, a.font_bold)
+    pdfmetrics.registerFont(TTFont(REG, fr))
+    pdfmetrics.registerFont(TTFont(BOLD, fb))
+
+    loc = Locale.parse({"no": "nb"}.get(lang, lang))
+    tzname, tz = get_tz(a.lat, a.lon)
+    obs = ephem.Observer()
+    obs.lat, obs.lon = str(a.lat), str(a.lon)
+    obs.elevation, obs.pressure, obs.horizon = 0, 0, "-0:34"
+
+    abbr = get_day_names("abbreviated", context="stand-alone", locale=loc)
+    full = get_day_names("wide", context="stand-alone", locale=loc)
+    ctx = {
+        "year": a.year,
+        "year_days": 366 if calendar.isleap(a.year) else 365,
+        "lang": lang,
+        "lab": LABELS[lang],
+        "lat": a.lat,
+        "tz": tz,
+        "obs": obs,
+        "hol": load_holidays(a.country.upper(), [a.year - 1, a.year, a.year + 1], lang),
+        "months": get_month_names("wide", context="stand-alone", locale=loc),
+        "wd_full": [cap(full[i]) for i in range(7)],
+        "wd_abbr": [cap(abbr[i].rstrip(".")) for i in range(7)],
+        "coord": f"{abs(a.lat):.4f}° {'N' if a.lat >= 0 else 'S'}   {abs(a.lon):.4f}° {'E' if a.lon >= 0 else 'W'}",
+        "tzline": f"{tzname}   {tz_offsets(tz, a.year)}",
+    }
+
+    out = Path(a.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    c = canvas.Canvas(str(out), pagesize=(PAGE_W, PAGE_H), pageCompression=1)
+    c.setTitle(str(a.year))
+    draw_cover(c, ctx)
+    c.showPage()
+    for m in range(1, 13):
+        draw_month(c, ctx, m)
+        c.showPage()
+    c.save()
+
+
+if __name__ == "__main__":
+    main()
