@@ -26,6 +26,8 @@ PAPER = (0.96, 0.97, 0.97)
 INK = (0.12, 0.10, 0.09)
 GREY = (0.62, 0.62, 0.62)
 WHITE = (1, 1, 1)
+HOL_BG = (0.98, 0.82, 0.82)
+BR_BG = (1.0, 0.95, 0.78)
 
 M = 8 * mm
 LX, LW = M, 88 * mm
@@ -103,6 +105,38 @@ XL = {
     "is": ("Klukkubreyting", "Klukkutími að frádregnum sönnum sóltíma", "Vorjafndægur", "Sumarsólstöður", "Haustjafndægur", "Vetrarsólstöður"),
     "ga": ("Athrú ama", "Am an chloig lúide fíor-am na gréine", "Cothrom an Earraigh", "Grianstad an tSamhraidh", "Cothrom an Fhómhair", "Grianstad an Gheimhridh"),
     "sr": ("Промена времена", "Зонско време минус право сунчево време", "Пролећна равнодневица", "Летњи солстициј", "Јесења равнодневица", "Зимски солстициј"),
+}
+
+# calendar, holidays, bridge days, days off
+XL2 = {
+    "it": ("Calendario", "Festività", "Ponti", "Giorni di riposo"),
+    "en": ("Calendar", "Holidays", "Bridge days", "Days off"),
+    "fr": ("Calendrier", "Jours fériés", "Ponts", "Jours de repos"),
+    "es": ("Calendario", "Festivos", "Puentes", "Días de descanso"),
+    "pt": ("Calendário", "Feriados", "Pontes", "Dias de descanso"),
+    "ro": ("Calendar", "Sărbători legale", "Punți", "Zile libere"),
+    "nl": ("Kalender", "Feestdagen", "Brugdagen", "Vrije dagen"),
+    "cs": ("Kalendář", "Svátky", "Mosty", "Dny volna"),
+    "sk": ("Kalendár", "Sviatky", "Mosty", "Dni voľna"),
+    "sl": ("Koledar", "Prazniki", "Mostovi", "Dnevi počitka"),
+    "hr": ("Kalendar", "Blagdani", "Mostovi", "Dani odmora"),
+    "sq": ("Kalendar", "Festat", "Urat", "Ditë pushimi"),
+    "bg": ("Календар", "Празници", "Мостове", "Почивни дни"),
+    "el": ("Ημερολόγιο", "Αργίες", "Γέφυρες", "Ημέρες ανάπαυσης"),
+    "tr": ("Takvim", "Tatiller", "Köprü günleri", "Dinlenme günleri"),
+    "uk": ("Календар", "Свята", "Мости", "Вихідні дні"),
+    "fi": ("Kalenteri", "Pyhäpäivät", "Siltapäivät", "Vapaapäivät"),
+    "hu": ("Naptár", "Ünnepnapok", "Hidak", "Pihenőnapok"),
+    "sv": ("Kalender", "Helgdagar", "Klämdagar", "Lediga dagar"),
+    "no": ("Kalender", "Helligdager", "Klemdager", "Fridager"),
+    "da": ("Kalender", "Helligdage", "Brodage", "Fridage"),
+    "pl": ("Kalendarz", "Święta", "Mostki", "Dni wolne"),
+    "et": ("Kalender", "Pühad", "Sillapäevad", "Puhkepäevad"),
+    "lt": ("Kalendorius", "Šventės", "Tiltai", "Laisvos dienos"),
+    "lv": ("Kalendārs", "Svētki", "Tilti", "Brīvdienas"),
+    "is": ("Dagatal", "Frídagar", "Brúardagar", "Hvíldardagar"),
+    "ga": ("Féilire", "Laethanta saoire", "Droichid", "Laethanta scíthe"),
+    "sr": ("Календар", "Празници", "Мостови", "Дани одмора"),
 }
 
 FONT_PAIRS = [
@@ -355,6 +389,15 @@ def draw_mini(c, ctx, x, top, w, h, y, m):
     banner(c, f"{up(ctx['months'][m], lang)} {y}", x, top - band, w, band, 0.25, 0.55)
     cw = w / 7
     rh = (h - band - head) / 6
+    for r, wk in enumerate(calendar.monthcalendar(y, m)):
+        for i, dd in enumerate(wk):
+            if not dd:
+                continue
+            dt = date(y, m, dd)
+            bg = HOL_BG if (i == 6 or dt in hol) else (BR_BG if dt in ctx["bridge_days"] else None)
+            if bg:
+                fill(c, bg)
+                c.rect(x + cw * i, top - band - head - (r + 1) * rh, cw, rh, fill=1, stroke=0)
     stroke(c, GREY, 0.4)
     for i in range(1, 7):
         c.line(x + cw * i, top - band, x + cw * i, top - h)
@@ -376,6 +419,9 @@ def draw_mini(c, ctx, x, top, w, h, y, m):
 
 def draw_day(c, ctx, d, x, y, w, h, phase):
     hol = ctx["hol"]
+    if d in ctx["bridge_days"]:
+        fill(c, BR_BG)
+        c.rect(x, y, w, h, fill=1, stroke=0)
     red = d in hol or d.weekday() == 6
     fill(c, RED if red else INK)
     fs = 0.56 * h
@@ -452,13 +498,132 @@ def draw_box(c, ctx, x, y, w, h, m, events, n):
         c.drawString(xm + 12 * mm, base(i), t.strftime("%H:%M"))
 
 
+def compute_bridges(hol, year):
+    def work(d):
+        return d.weekday() < 5 and d not in hol
+
+    out = []
+    for h in sorted(x for x in hol if abs(x.year - year) <= 1):
+        w = h.weekday()
+        for step, ok, n in ((1, (2, 3), 4 - w), (-1, (1, 2), w)):
+            if w not in ok:
+                continue
+            days = [h + timedelta(days=step * k) for k in range(1, n + 1)]
+            if all(work(d) for d in days):
+                out.append((h, sorted(days), step))
+    return sorted(out, key=lambda b: b[1][0])
+
+
+def rest_block(days, hol):
+    def rest(d):
+        return d.weekday() >= 5 or d in hol
+
+    a, b = days[0], days[-1]
+    while rest(a - timedelta(days=1)):
+        a -= timedelta(days=1)
+    while rest(b + timedelta(days=1)):
+        b += timedelta(days=1)
+    return (b - a).days + 1
+
+
+def draw_list(c, items, x, y, w, h, ncols):
+    colw = w / ncols
+    per = -(-len(items) // ncols) if items else 1
+    cols = [items[k * per:(k + 1) * per] for k in range(ncols)]
+    fs = 10.0
+    while fs > 5:
+        need = max(
+            (sum(len(simpleSplit(t, REG, fs, colw - 6 * mm)) for it in col for t in it[0]) * fs * 1.3 + len(col) * fs * 0.5 for col in cols),
+            default=0,
+        )
+        if need <= h - 4 * mm:
+            break
+        fs -= 0.5
+    for k, col in enumerate(cols):
+        yc = y + h - 3 * mm
+        for lines, color in col:
+            fill(c, color)
+            c.setFont(REG, fs)
+            for t in lines:
+                for ln in simpleSplit(t, REG, fs, colw - 6 * mm):
+                    yc -= fs * 1.3
+                    c.drawString(x + k * colw + 3 * mm, yc, ln)
+            yc -= fs * 0.5
+
+
+def draw_annual(c, ctx):
+    year, lang, hol, xl2 = ctx["year"], ctx["lang"], ctx["hol"], ctx["xl2"]
+    wda, mon = ctx["wd_abbr"], ctx["mon_abbr"]
+    background(c)
+    top = PAGE_H - M
+    fill(c, RED)
+    c.rect(M, top - 20 * mm, PAGE_W - 2 * M, 20 * mm, fill=1, stroke=0)
+    fill(c, WHITE)
+    banner(c, str(year), M, top - 20 * mm, PAGE_W - 2 * M, 20 * mm)
+    cw, ch = (PAGE_W - 2 * M - 10 * mm) / 3, 56 * mm
+    gy = top - 24 * mm
+    for m in range(1, 13):
+        r, col = divmod(m - 1, 3)
+        draw_mini(c, ctx, M + col * (cw + 5 * mm), gy - r * (ch + 4 * mm), cw, ch, year, m)
+
+    def fmt_d(d):
+        return f"{wda[d.weekday()]} {d.day} {mon[d.month]}" + (f" {d.year}" if d.year != year else "")
+
+    hol_items = []
+    for d in sorted(x for x in hol if x.year == year):
+        hol_items.append(([f"{ctx['wd_full'][d.weekday()]} {d.day} {ctx['months'][d.month]}: {hol.get(d)}"], RED if d.weekday() == 6 else INK))
+    br_items = []
+    for h, days, step in ctx["bridges"]:
+        if not any(d.year == year for d in days):
+            continue
+        last = days[-1]
+        parts = [f"{wda[d.weekday()]} {d.day}" if (d.month, d.year) == (last.month, last.year) else fmt_d(d) for d in days[:-1]]
+        ds = ", ".join(parts + [fmt_d(last)])
+        name = f"{fmt_d(h)} ({hol.get(h)})"
+        line1 = f"{ds} → {name}" if step < 0 else f"{name} → {ds}"
+        br_items.append(([line1, f"{xl2[3]}: {rest_block(days, hol)}"], INK))
+
+    ly = 145 * mm
+    stroke(c, GREY, 0.5)
+    fill(c, HOL_BG)
+    c.rect(M, ly, 7 * mm, 4.5 * mm, fill=1, stroke=1)
+    fill(c, INK)
+    c.setFont(REG, 9)
+    c.drawString(M + 9 * mm, ly + 1.2 * mm, xl2[1])
+    if br_items:
+        x2 = M + 19 * mm + pdfmetrics.stringWidth(xl2[1], REG, 9)
+        fill(c, BR_BG)
+        c.rect(x2, ly, 7 * mm, 4.5 * mm, fill=1, stroke=1)
+        fill(c, INK)
+        c.drawString(x2 + 9 * mm, ly + 1.2 * mm, xl2[2])
+
+    py = 140 * mm
+    panels = [(xl2[1], hol_items)] + ([(xl2[2], br_items)] if br_items else [])
+    pw = (PAGE_W - 2 * M - (len(panels) - 1) * 5 * mm) / len(panels)
+    for i, (title, items) in enumerate(panels):
+        px = M + i * (pw + 5 * mm)
+        fill(c, PAPER)
+        stroke(c, INK, 1.2)
+        c.rect(px, M, pw, py - M, fill=1, stroke=1)
+        fill(c, RED)
+        c.rect(px, py - 8 * mm, pw, 8 * mm, fill=1, stroke=0)
+        fill(c, WHITE)
+        banner(c, up(title, lang), px, py - 8 * mm, pw, 8 * mm, 0.3, 0.55)
+        draw_list(c, items, px, M, pw, py - M - 8 * mm, 2 if len(panels) == 1 else 1)
+
+
 def draw_cover(c, ctx):
     background(c)
-    x, y, w, h = 30 * mm, 110 * mm, PAGE_W - 60 * mm, 200 * mm
+    x, y, w, h = 25 * mm, 80 * mm, PAGE_W - 50 * mm, 260 * mm
     fill(c, PAPER)
     stroke(c, INK, 2.5)
     c.rect(x, y, w, h, fill=1, stroke=1)
-    year_art(c, str(ctx["year"]), x, y, w, h, RED)
+    fill(c, RED)
+    banner(c, up(ctx["xl2"][0], ctx["lang"]), x, y + 0.78 * h, w, 0.14 * h)
+    year_art(c, str(ctx["year"]), x, y + 0.22 * h, w, 0.54 * h, RED)
+    if ctx["place"]:
+        fill(c, INK)
+        banner(c, ctx["place"], x, y + 0.05 * h, w, 0.12 * h, 0.15, 0.6)
 
 
 def info_lines(ctx, m):
@@ -562,7 +727,7 @@ def draw_month(c, ctx, m):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", default="calendar.pdf")
-    ap.add_argument("--year", type=int, default=2027)
+    ap.add_argument("--year", type=int, required=True)
     ap.add_argument("--place", default="")
     ap.add_argument("--lat", required=True)
     ap.add_argument("--lon", required=True)
@@ -608,11 +773,17 @@ def main():
         "coord": f"{fmt_dms(lat, 'N', 'S')}   {fmt_dms(lon, 'E', 'W')}",
     }
 
+    ctx["bridges"] = compute_bridges(ctx["hol"], a.year)
+    ctx["bridge_days"] = {d for _, ds, _ in ctx["bridges"] for d in ds}
+    ctx["xl2"] = XL2[lang]
+
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     c = canvas.Canvas(str(out), pagesize=(PAGE_W, PAGE_H), pageCompression=1)
     c.setTitle(str(a.year))
     draw_cover(c, ctx)
+    c.showPage()
+    draw_annual(c, ctx)
     c.showPage()
     for m in range(1, 13):
         draw_month(c, ctx, m)
